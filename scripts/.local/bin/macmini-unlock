@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Unlock the Mac mini when it is sitting at the FileVault unlock screen
+# (after a power cut or crash). The unlock screen only accepts a password,
+# not keys; it prints "System successfully unlocked" and drops the connection.
+set -euo pipefail
+
+host=${1:-upwork-macmini}
+
+ssh -o PubkeyAuthentication=no -o PreferredAuthentications=keyboard-interactive,password "$host" true || true
+
+echo "waiting for $host to finish booting..."
+for _ in $(seq 1 60); do
+    if ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" true 2>/dev/null; then
+        echo "$host is up"
+        exit 0
+    fi
+    sleep 5
+done
+echo "$host did not come up within 5 minutes" >&2
+exit 1

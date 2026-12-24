@@ -1,7 +1,7 @@
 return {
   [1] = "LINEAR",
   [2] = "EMACS",
-  [3] = "SUPACODE",
+  [3] = "TERM",
   [4] = "CHROME",
   [5] = "SLACK",
   [6] = "CLAUDE",

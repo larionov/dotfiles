@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Reboot the Mac mini without stopping at the FileVault unlock screen.
+# `fdesetup authrestart` stashes the unlock key for exactly one boot, so the
+# Mac comes back fully booted with no network needed before login.
+# Power cuts and crashes still stop at the unlock screen (see macmini-unlock).
+set -euo pipefail
+
+host=${1:-upwork-macmini}
+
+ssh -t "$host" 'sudo fdesetup authrestart'
+
+echo "waiting for $host to come back..."
+sleep 30
+for _ in $(seq 1 60); do
+    if ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" true 2>/dev/null; then
+        echo "$host is up"
+        exit 0
+    fi
+    sleep 5
+done
+echo "$host did not come back within 5 minutes" >&2
+exit 1

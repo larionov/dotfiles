@@ -1,6 +1,6 @@
 # arr
 
-System configuration for the media stack: sonarr, sabnzbd, jellyfin.
+System configuration for the media stack: sonarr, radarr, sabnzbd, jellyfin.
 
 Stowed to `/` rather than `~`, the same way the `udev` package is:
 
@@ -20,10 +20,12 @@ https://trash-guides.info/File-and-Folder-Structure/How-to-set-up/Native/
 
     /mnt/arr/
     |-- media/
-    |   `-- tv/                 sonarr root folder, jellyfin library
+    |   |-- tv/                 sonarr root folder, jellyfin library
+    |   `-- movies/             radarr root folder, jellyfin library
     `-- usenet/
         |-- incomplete/         sabnzbd work area
-        `-- complete/tv/        sabnzbd hands off, sonarr imports
+        |-- complete/tv/        sabnzbd hands off, sonarr imports
+        `-- complete/movies/    sabnzbd hands off, radarr imports
 
 Both halves sit under one parent on one filesystem, so imports are atomic
 renames rather than copy plus delete.
@@ -42,5 +44,8 @@ renames rather than copy plus delete.
 - SABnzbd, Config > Folders: permissions `775`, incomplete
   `/mnt/arr/usenet/incomplete`, complete `/mnt/arr/usenet/complete`.
   SABnzbd overrides the process umask, so this field is the knob that matters.
-- Sonarr root folder: `/mnt/arr/media/tv`.
-- Jellyfin library: `/mnt/arr/media/tv`.
+- Sonarr root folder: `/mnt/arr/media/tv`, download category `tv`.
+- Radarr root folder: `/mnt/arr/media/movies`, download category `movies`.
+  Radarr ships `AuthenticationMethod=None` out of the box, unlike Sonarr
+  which uses `Forms`. Set it in Settings > General if you want a login.
+- Jellyfin libraries: `/mnt/arr/media/tv` and `/mnt/arr/media/movies`.

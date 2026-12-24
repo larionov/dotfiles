@@ -1,19 +1,19 @@
 ;;; post-init.el --- DESCRIPTION -*- no-byte-compile: t; lexical-binding: t; -*-
 (use-package exec-path-from-shell
   :init
-  ;; Copy API keys from shell environment
-  (when (daemonp)
-    (exec-path-from-shell-copy-env "ANTHROPIC_API_KEY")
-    (exec-path-from-shell-copy-env "OPENAI_FIM_API_KEY")
-    (exec-path-from-shell-copy-env "GEMINI_API_KEY"))
-  (exec-path-from-shell-initialize)
-  ;; Ensure API keys are copied even in non-daemon mode
-  (exec-path-from-shell-copy-env "ANTHROPIC_API_KEY")
-  (exec-path-from-shell-copy-env "OPENAI_FIM_API_KEY")
-  (exec-path-from-shell-copy-env "GEMINI_API_KEY"))
+  (defconst my/agent-cli-env-vars
+    '("ANTHROPIC_API_KEY" "OPENAI_FIM_API_KEY" "GEMINI_API_KEY"
+      "NODE_EXTRA_CA_CERTS" "LLM_GATEWAY_ADDR" "LLM_GATEWAY_API_KEY"
+      "AI_PLATFORM_API_KEY" "AI_PLATFORM_API_KEY_PILOT"
+      "AI_PLATFORM_API_KEY_USER" "PI_CONFIG_FILES")
+    "Shell variables agent CLIs (omp/pi, LSP) need from the login shell.")
+  (dolist (var my/agent-cli-env-vars)
+    (exec-path-from-shell-copy-env var))
+  (exec-path-from-shell-initialize))
 
-;; Add Go bin to exec-path
+;; Add Go bin and pnpm's global bin to exec-path
 (add-to-list 'exec-path (expand-file-name "~/go/bin"))
+(add-to-list 'exec-path (expand-file-name "~/Library/pnpm/bin"))
 
 (setq auto-revert-remote-files t)
 
@@ -55,6 +55,12 @@
   (compile-angel-on-load-mode)
   (add-hook 'emacs-lisp-mode-hook #'compile-angel-on-save-local-mode))
 
+(defun my/eglot-format-buffer ()
+  "Format the current buffer with Eglot when the buffer is managed."
+  (when (and (fboundp 'eglot-managed-p) (eglot-managed-p))
+    (eglot-format-buffer)))
+
+
 
 (use-package magit
   :ensure t
@@ -62,13 +68,6 @@
   :bind (("C-x g" . magit))
   :config
   (message "Magit loaded successfully"))
-(use-package vterm
-  :ensure t
-  :defer t
-  :commands vterm
-  :config
-  ;; Speed up vterm
-  (setq vterm-timer-delay 0.01))
 
 (use-package vertico
   ;; (Note: It is recommended to also enable the savehist package.)
@@ -86,12 +85,6 @@
 	    savehist-save-minibuffer-history t)
   )
 
-(use-package deadgrep
-  :ensure t
-  :defer t
-  
-    :bind (("M-s g" . deadgrep))
-    )
 
 (use-package orderless
   ;; Vertico leverages Orderless' flexible matching capabilities, allowing users
@@ -231,35 +224,6 @@
 
 
 
-(use-package outline-indent
-  :ensure t
-  :defer t
-  :commands outline-indent-minor-mode
-
-  :init
-  ;; The minor mode can also be automatically activated for a certain modes.
-  ;; For example for Python and YAML:
-  (add-hook 'python-mode-hook #'outline-indent-minor-mode)
-  (add-hook 'python-ts-mode-hook #'outline-indent-minor-mode)
-
-  (add-hook 'yaml-mode-hook #'outline-indent-minor-mode)
-  (add-hook 'yaml-ts-mode-hook #'outline-indent-minor-mode)
-
-  :custom
-  (outline-indent-ellipsis " ▼ "))
-
-;; yasnippet - Required for LSP completion with snippet support (e.g., JSON LSP)
-(use-package yasnippet
-  :ensure t
-  :defer t
-  :hook ((prog-mode . yas-minor-mode)
-         (text-mode . yas-minor-mode))
-  :custom
-  (yas-verbosity 2)  ; Reduce verbosity
-  :config
-  ;; Don't expand snippets with TAB, use it for indentation
-  (define-key yas-minor-mode-map (kbd "<tab>") nil)
-  (define-key yas-minor-mode-map (kbd "TAB") nil))
 
 
 (use-package eglot
@@ -289,23 +253,6 @@
   ;; It will try these in order: vscode-json-language-server, vscode-json-languageserver, json-languageserver
   ;; No custom configuration needed
   )
-
-;; Configure Tinymist for Typst files
-(with-eval-after-load 'eglot
-  (add-to-list 'eglot-server-programs
-               '(typst-ts-mode . ("tinymist"))))
-
-;; Helper function to auto-install tree-sitter grammars
-(defun my/ensure-treesit-grammar (language url &optional branch source-dir)
-  "Ensure tree-sitter grammar for LANGUAGE is installed from URL."
-  (require 'treesit)
-  (when (treesit-available-p)
-    (add-to-list 'treesit-language-source-alist
-                 (if branch (list language url branch source-dir)
-                   (list language url)))
-    (unless (treesit-language-available-p language)
-      (message "Installing tree-sitter grammar for %s..." language)
-      (treesit-install-language-grammar language))))
 
 
 (use-package easysession
@@ -391,17 +338,6 @@
   :config
   (global-corfu-mode))
 
-(use-package cape
-  :ensure t
-  :defer t
-  :commands (cape-dabbrev cape-file cape-elisp-block)
-  :bind ("C-c TAB" . cape-prefix-map)
-  :init
-  ;; Cape completions disabled by default - use only LSP/eglot completions
-  ;; Uncomment below if you want buffer word completions:
-  ;; (add-hook 'completion-at-point-functions #'cape-dabbrev)
-  ;; (add-hook 'completion-at-point-functions #'cape-file)
-  )
 
 
 
@@ -588,11 +524,8 @@
     (add-to-list 'eglot-server-programs
                  '(python-mode . ("pyright-langserver" "--stdio"))))
 
-  ;; Format buffer before saving with ruff
-  (add-hook 'before-save-hook
-            (lambda ()
-              (when (eq major-mode 'python-mode)
-                (eglot-format-buffer))))
+  ;; Format buffer before saving when Eglot is active.
+  (add-hook 'before-save-hook #'my/eglot-format-buffer nil t)
 
   ;; Add Python navigation to cheat-sheet
   (with-eval-after-load 'help
@@ -607,48 +540,16 @@
                    (flymake-goto-next-error . "C-c ! n: next error")
                    (flymake-goto-prev-error . "C-c ! p: prev error")))))
 
-;; JSON configuration with tree-sitter and LSP
-;; Auto-install JSON tree-sitter grammar
-(my/ensure-treesit-grammar 'json "https://github.com/tree-sitter/tree-sitter-json")
-
-(use-package json-mode
-  :ensure t
-  :defer t)
-
-;; Prefer json-ts-mode (tree-sitter) for better syntax highlighting
-(add-to-list 'major-mode-remap-alist '(json-mode . json-ts-mode))
-
-;; Enable eglot for JSON
-(add-hook 'json-ts-mode-hook #'eglot-ensure)
-
-;; Auto-format JSON on save using built-in json-pretty-print
-(add-hook 'json-ts-mode-hook
-          (lambda ()
-            (add-hook 'before-save-hook
-                      (lambda ()
-                        (when (eq major-mode 'json-ts-mode)
-                          (json-pretty-print-buffer)))
-                      nil t)))
-
-;; Markdown configuration with GitHub-flavored preview
-(use-package markdown-mode
-  :ensure t
+;; JSON: built-in js-json-mode by default; Eglot provides schema validation.
+(use-package js-mode
+  :ensure nil
   :defer t
-  :mode (("\\.md\\'" . gfm-mode)
-         ("\\.markdown\\'" . gfm-mode))
+  :hook ((js-json-mode . eglot-ensure))
   :config
-  (setq markdown-command "pandoc -t html5"))
-
-;; grip-mode for GitHub-flavored markdown preview in browser
-(use-package grip-mode
-  :ensure t
-  :defer t
-  :commands grip-mode
-  :custom
-  ;; Use grip from home venv
-  (grip-binary-path (expand-file-name "~/.venv/bin/grip"))
-  :bind (:map markdown-mode-command-map
-              ("g" . grip-mode)))
+  (add-hook 'json-ts-mode-hook #'eglot-ensure)
+  (add-hook 'json-ts-mode-hook
+            (lambda ()
+              (add-hook 'before-save-hook #'json-pretty-print-buffer nil t))))
 
 (use-package go-mode
   :ensure t
@@ -665,11 +566,8 @@
   :config
   ;; Set gofmt as the format command
   (setq gofmt-command "gofmt")
-  ;; Format buffer before saving
-  (add-hook 'before-save-hook
-            (lambda ()
-              (when (eq major-mode 'go-mode)
-                (eglot-format-buffer))))
+  ;; Format buffer before saving when Eglot is active.
+  (add-hook 'before-save-hook #'my/eglot-format-buffer nil t)
 
   ;; Add Go navigation to cheat-sheet
   (with-eval-after-load 'help
@@ -690,8 +588,6 @@
                    (consult-ripgrep . "M-s r: ripgrep in project")
                    (consult-line . "M-s l: search current buffer")
                    (consult-line-multi . "M-s L: search all buffers")
-                   (deadgrep . "M-s g: deadgrep search")
-                   (helm-do-grep-ag . "C-c f: helm grep/ag")
                    (consult-find . "M-s d: find files")
                    (dired-jump . "C-c d: jump to dired")
                    (consult-imenu . "M-g i: jump to symbol")
@@ -800,76 +696,38 @@
 (with-eval-after-load 'tramp
   (add-to-list 'tramp-remote-path 'tramp-own-remote-path)
   (add-to-list 'tramp-remote-path "/opt/homebrew/bin")
-  (setq explicit-shell-file-name "/bin/bash")
-  (add-to-list 'tramp-connection-properties
-               (list (regexp-quote "/ssh:upwork@macmini.local:")
-                     "remote-shell" "/bin/bash --login")))
+  (setq explicit-shell-file-name "/bin/bash"
+        enable-connection-local-variables t)
+  ;; Run async remote processes (consult-ripgrep, compile, eglot) on the
+  ;; Mac mini instead of silently falling back to the local machine.
+  ;; The connection-local `tramp-remote-path' keeps the ssh command line
+  ;; under macOS PIPE_BUF (512); the login PATH is too long.
+  (connection-local-set-profile-variables
+   'macmini-remote
+   '((tramp-direct-async-process . t)
+     (tramp-remote-path
+      "/opt/homebrew/bin" "/opt/homebrew/sbin" "/Users/upwork/.local/bin"
+      "/usr/local/bin" "/usr/bin" "/bin" "/usr/sbin" "/sbin")))
+  (connection-local-set-profiles
+   '(:application tramp :machine "upwork-macmini")
+   'macmini-remote))
 
-(use-package wgrep
-  :ensure t
-  :defer t
-  :init
-  (setq wgrep-auto-save-buffer t)
-  )
+(defconst my/macmini-projects-root "/ssh:upwork-macmini:~/projects/"
+  "Root directory holding the Mac mini's checkouts.")
 
-(defun indent-region-advice (&rest ignored)
-  (let ((deactivate deactivate-mark))
-    (if (region-active-p)
-        (indent-region (region-beginning) (region-end))
-      (indent-region (line-beginning-position) (line-end-position)))
-    (setq deactivate-mark deactivate)))
+(defun my/macmini-projects-refresh ()
+  "Add every git repo under `my/macmini-projects-root' to the known projects."
+  (interactive)
+  (require 'project)
+  (let ((n 0))
+    (dolist (dir (directory-files my/macmini-projects-root t "\\`[^.]"))
+      (when (and (file-directory-p dir)
+                 (file-exists-p (expand-file-name ".git" dir)))
+        (project-remember-project (list 'vc 'Git (file-name-as-directory dir)) 'no-write)
+        (setq n (1+ n))))
+    (project--write-project-list)
+    (message "Registered %d Mac mini projects" n)))
 
-(use-package move-text
-  :ensure t
-  :defer t
-  :init (move-text-default-bindings)
-  
-  (advice-add 'move-text-down :after 'indent-region-advice)
-  (advice-add 'move-text-up :after 'indent-region-advice)
-  )
-
-;; Zig configuration with LSP (Zig 0.15 compatible)
-(use-package zig-mode
-  :ensure t
-  :defer t
-  :hook ((zig-mode . eglot-ensure))
-  :bind (:map zig-mode-map
-              ("M-?" . xref-find-references)     ; Find all references
-              ("C-c C-d" . eldoc-doc-buffer)     ; Show documentation
-              ("C-c ! n" . flymake-goto-next-error)      ; Next error
-              ("C-c ! p" . flymake-goto-prev-error)      ; Previous error
-              ("C-c ! l" . flymake-show-buffer-diagnostics) ; List all errors
-              ("C-c ! e" . flymake-show-diagnostic)      ; Show error at point
-              ("C-c C-c" . zig-compile)          ; Compile
-              ("C-c C-r" . zig-run)              ; Run
-              ("C-c C-t" . zig-test-buffer))     ; Test
-  :config
-  ;; Format buffer before saving with zig fmt
-  (add-hook 'before-save-hook
-            (lambda ()
-              (when (eq major-mode 'zig-mode)
-                (eglot-format-buffer))))
-
-  ;; Configure eglot to use ZLS (Zig Language Server)
-  (with-eval-after-load 'eglot
-    (add-to-list 'eglot-server-programs
-                 '(zig-mode . ("zls"))))
-
-  ;; Add Zig navigation to cheat-sheet
-  (with-eval-after-load 'help
-    (add-to-list 'help-quick-sections
-                 '("Zig Navigation"
-                   (xref-find-definitions . "M-.: jump to def")
-                   (xref-pop-marker-stack . "M-,: jump back")
-                   (xref-find-references . "M-?: find refs")
-                   (eldoc-doc-buffer . "C-c C-d: show docs")
-                   (eglot-rename . "rename symbol")
-                   (flymake-show-diagnostic . "C-c ! e: show error")
-                   (flymake-goto-next-error . "C-c ! n: next error")
-                   (flymake-goto-prev-error . "C-c ! p: prev error")
-                   (zig-compile . "C-c C-c: compile")
-                   (zig-run . "C-c C-r: run")
-                   (zig-test-buffer . "C-c C-t: test")))))
 
 ;; JavaScript/TypeScript configuration with typescript-language-server
 (use-package typescript-mode
@@ -879,18 +737,14 @@
          ("\\.tsx\\'" . typescript-mode))
   :hook ((typescript-mode . eglot-ensure))
   :bind (:map typescript-mode-map
-              ("M-?" . xref-find-references)
-              ("C-c C-d" . eldoc-doc-buffer)
-              ("C-c ! n" . flymake-goto-next-error)
-              ("C-c ! p" . flymake-goto-prev-error)
-              ("C-c ! l" . flymake-show-buffer-diagnostics)
-              ("C-c ! e" . flymake-show-diagnostic))
+             ("M-?" . xref-find-references)
+             ("C-c C-d" . eldoc-doc-buffer)
+             ("C-c ! n" . flymake-goto-next-error)
+             ("C-c ! p" . flymake-goto-prev-error)
+             ("C-c ! l" . flymake-show-buffer-diagnostics)
+             ("C-c ! e" . flymake-show-diagnostic))
   :config
-  ;; Auto-format on save
-  (add-hook 'before-save-hook
-            (lambda ()
-              (when (eq major-mode 'typescript-mode)
-                (eglot-format-buffer)))))
+  (add-hook 'before-save-hook #'my/eglot-format-buffer nil t))
 
 (use-package js-mode
   :ensure nil  ; built-in
@@ -900,234 +754,27 @@
          ("\\.mjs\\'" . js-mode))
   :hook ((js-mode . eglot-ensure))
   :bind (:map js-mode-map
-              ("M-?" . xref-find-references)
-              ("C-c C-d" . eldoc-doc-buffer)
-              ("C-c ! n" . flymake-goto-next-error)
-              ("C-c ! p" . flymake-goto-prev-error)
-              ("C-c ! l" . flymake-show-buffer-diagnostics)
-              ("C-c ! e" . flymake-show-diagnostic))
+             ("M-?" . xref-find-references)
+             ("C-c C-d" . eldoc-doc-buffer)
+             ("C-c ! n" . flymake-goto-next-error)
+             ("C-c ! p" . flymake-goto-prev-error)
+             ("C-c ! l" . flymake-show-buffer-diagnostics)
+             ("C-c ! e" . flymake-show-diagnostic))
   :config
-  ;; Auto-format on save
-  (add-hook 'before-save-hook
-            (lambda ()
-              (when (eq major-mode 'js-mode)
-                (eglot-format-buffer)))))
+  (add-hook 'before-save-hook #'my/eglot-format-buffer nil t))
 
 ;; Configure eglot to use typescript-language-server for JS/TS
 (with-eval-after-load 'eglot
   (add-to-list 'eglot-server-programs
                '((js-mode typescript-mode) . ("typescript-language-server" "--stdio"))))
 
-;; Vue.js configuration with tree-sitter and Volar LSP
-(my/ensure-treesit-grammar 'typescript "https://github.com/tree-sitter/tree-sitter-typescript" "master" "typescript/src")
-(my/ensure-treesit-grammar 'tsx "https://github.com/tree-sitter/tree-sitter-typescript" "master" "tsx/src")
-(my/ensure-treesit-grammar 'css "https://github.com/tree-sitter/tree-sitter-css")
-(my/ensure-treesit-grammar 'vue "https://github.com/ikatyang/tree-sitter-vue")
-(add-to-list 'load-path "~/.emacs.d/packages/vue-ts-mode")
-(require 'vue-ts-mode)
-
-(defun vue-eglot-init-options ()
-  "Return init options for vue-language-server."
-  (let ((tsdk-path (expand-file-name
-                    "lib"
-                    (string-trim-right
-                     (shell-command-to-string
-                      "npm list --global --parseable typescript | head -n1")))))
-    `(:typescript (:tsdk ,tsdk-path)
-      :vue (:hybridMode :json-false))))
-
-(with-eval-after-load 'eglot
-  (add-to-list 'eglot-server-programs
-               `(vue-ts-mode . ("vue-language-server" "--stdio"
-                                :initializationOptions ,(vue-eglot-init-options)))))
-
-(add-hook 'vue-ts-mode-hook #'eglot-ensure)
-
-;; Babashka/Clojure configuration with clj-kondo (via clojure-lsp)
-(use-package clojure-mode
+;; Vue: web-mode edits Vue templates without tree-sitter grammars.
+(use-package web-mode
   :ensure t
   :defer t
-  :mode (("\\.clj\\'" . clojure-mode)
-         ("\\.cljs\\'" . clojurescript-mode)
-         ("\\.cljc\\'" . clojurec-mode)
-         ("\\.edn\\'" . clojure-mode)
-         ("\\.bb\\'" . clojure-mode)      ; Babashka scripts
-         ("bb\\.edn\\'" . clojure-mode))  ; Babashka config
-  :hook ((clojure-mode . eglot-ensure)
-         (clojurescript-mode . eglot-ensure)
-         (clojurec-mode . eglot-ensure))
-  :bind (:map clojure-mode-map
-              ("M-?" . xref-find-references)     ; Find all references
-              ("C-c C-d" . eldoc-doc-buffer)     ; Show documentation
-              ("C-c ! n" . flymake-goto-next-error)      ; Next error
-              ("C-c ! p" . flymake-goto-prev-error)      ; Previous error
-              ("C-c ! l" . flymake-show-buffer-diagnostics) ; List all errors
-              ("C-c ! e" . flymake-show-diagnostic))     ; Show error at point
-  :config
-  (setq clojure-indent-style 'align-arguments
-        clojure-align-forms-automatically t)
+  :mode ("\\.vue\\'" . web-mode)
+  :hook ((web-mode . eglot-ensure)))
 
-  ;; Fix completion for namespace-qualified symbols (str/, set/, etc.)
-  ;; Make sure '/' is treated as part of the symbol for completion
-  (add-hook 'clojure-mode-hook
-            (lambda ()
-              ;; Ensure corfu continues completion after typing '/'
-              (setq-local completion-at-point-functions
-                          (append '(eglot-completion-at-point)
-                                  completion-at-point-functions))
-              ;; Don't treat '/' as a word boundary
-              (modify-syntax-entry ?/ "_" clojure-mode-syntax-table)
-              ;; Don't let Corfu quit when typing '/'
-              (setq-local corfu-quit-at-boundary nil)
-              ;; Continue showing completions after typing '/'
-              (setq-local corfu-auto-prefix 1)))
-
-  ;; Configure eglot to use clojure-lsp (which includes clj-kondo)
-  (with-eval-after-load 'eglot
-    (add-to-list 'eglot-server-programs
-                 '((clojure-mode clojurescript-mode clojurec-mode) . ("clojure-lsp")))))
-
-(use-package cider
-  :ensure t
-  :defer t
-  :commands (cider cider-jack-in cider-jack-in-clj cider-jack-in-cljs)
-  :hook ((clojure-mode . cider-mode)
-         (clojurescript-mode . cider-mode)
-         (clojurec-mode . cider-mode))
-  :bind (:map cider-mode-map
-              ("C-c C-e" . cider-eval-last-sexp)  ; Eval last expression
-              ("C-c C-k" . cider-load-buffer)     ; Load buffer
-              ("C-c C-z" . cider-switch-to-repl-buffer))  ; Switch to REPL
-  :custom
-  ;; Auto-detect build tool (deps.edn, bb.edn, or project.clj)
-  ;; CIDER will automatically choose the right tool for each project
-
-  ;; REPL configuration
-  (cider-repl-display-help-banner nil)
-  (cider-repl-pop-to-buffer-on-connect nil)
-  (cider-repl-use-pretty-printing t)
-
-  ;; Eldoc (inline documentation)
-  (cider-eldoc-display-for-symbol-at-point t)
-
-  ;; Auto-completion
-  (cider-completion-annotations-include-ns t)
-
-  :config
-  ;; Configure CIDER to recognize Babashka projects
-  (setq cider-jack-in-default 'clojure-cli)
-  (add-to-list 'cider-jack-in-dependencies '("babashka/babashka" "latest"))
-
-  ;; Helper function to start Babashka REPL
-  (defun cider-jack-in-babashka ()
-    "Start a Babashka nREPL server and connect CIDER to it."
-    (interactive)
-    (let* ((project-dir (or (locate-dominating-file default-directory "bb.edn")
-                            default-directory))
-           (default-directory project-dir)
-           (port "1667"))
-      ;; Start Babashka nREPL server in background
-      (message "Starting Babashka nREPL server on port %s..." port)
-      (start-process "babashka-nrepl" "*babashka-nrepl*"
-                     "bb" "--nrepl-server" port)
-      ;; Wait a moment for server to start, then connect
-      (run-with-timer 2 nil
-                      (lambda ()
-                        (cider-connect-clj (list :host "localhost" :port port))
-                        (message "Connected to Babashka REPL at localhost:%s" port)))))
-
-  ;; Auto-connect to Babashka REPL when opening .bb files in bb.edn projects
-  (defun my-babashka-auto-connect ()
-    "Auto-connect to Babashka REPL if in a bb.edn project and not already connected."
-    (when (and (or (derived-mode-p 'clojure-mode)
-                   (string-suffix-p ".bb" (buffer-file-name)))
-               (locate-dominating-file default-directory "bb.edn")
-               (not (cider-connected-p)))
-      (cider-jack-in-babashka)))
-
-  ;; Enable auto-connect when opening Clojure/Babashka files
-  (add-hook 'clojure-mode-hook #'my-babashka-auto-connect)
-
-  ;; Add keybinding for Babashka REPL
-  (define-key clojure-mode-map (kbd "C-c M-b") 'cider-jack-in-babashka)
-
-  ;; Add to cheat-sheet
-  (with-eval-after-load 'help
-    (add-to-list 'help-quick-sections
-                 '("Clojure/Babashka"
-                   (xref-find-definitions . "M-.: jump to def")
-                   (xref-pop-marker-stack . "M-,: jump back")
-                   (xref-find-references . "M-?: find refs")
-                   (eldoc-doc-buffer . "C-c C-d: show docs (LSP)")
-                   (flymake-show-diagnostic . "C-c ! e: show error (clj-kondo)")
-                   (flymake-goto-next-error . "C-c ! n: next error")
-                   (flymake-goto-prev-error . "C-c ! p: prev error")
-                   (cider-jack-in . "C-c M-j: start REPL")
-                   (cider-jack-in-babashka . "C-c M-b: connect to Babashka REPL")
-                   (cider-eval-last-sexp . "C-c C-e: eval expression")
-                   (cider-load-buffer . "C-c C-k: load buffer")
-                   (cider-switch-to-repl-buffer . "C-c C-z: switch to REPL")))))
-
-;; Typst configuration with tree-sitter and Tinymist LSP
-;; Auto-install Typst tree-sitter grammar
-(my/ensure-treesit-grammar 'typst "https://github.com/uben0/tree-sitter-typst")
-
-(use-package typst-ts-mode
-  :ensure t
-  :vc (:url "https://codeberg.org/meow_king/typst-ts-mode" :rev :newest)
-  :defer t
-  :mode "\\.typ\\'"
-  :hook ((typst-ts-mode . eglot-ensure))
-  :bind (:map typst-ts-mode-map
-              ("M-?" . xref-find-references)     ; Find all references
-              ("C-c C-d" . eldoc-doc-buffer)     ; Show documentation
-              ("C-c ! n" . flymake-goto-next-error)      ; Next error
-              ("C-c ! p" . flymake-goto-prev-error)      ; Previous error
-              ("C-c ! l" . flymake-show-buffer-diagnostics) ; List all errors
-              ("C-c ! e" . flymake-show-diagnostic))     ; Show error at point
-  :config
-  (setq typst-ts-mode-watch-options "--open")
-
-  ;; Add Typst navigation to cheat-sheet
-  (with-eval-after-load 'help
-    (add-to-list 'help-quick-sections
-                 '("Typst Navigation"
-                   (xref-find-definitions . "M-.: jump to def")
-                   (xref-pop-marker-stack . "M-,: jump back")
-                   (xref-find-references . "M-?: find refs")
-                   (eldoc-doc-buffer . "C-c C-d: show docs")
-                   (eglot-rename . "rename symbol")
-                   (flymake-show-diagnostic . "C-c ! e: show error")
-                   (flymake-goto-next-error . "C-c ! n: next error")
-                   (flymake-goto-prev-error . "C-c ! p: prev error")
-                   (typst-preview-mode . "C-c C-v: toggle preview")
-                   (typst-preview-send-position . "C-c C-j: jump to preview")))))
-
-;; Typst Preview - Live preview in browser
-(use-package websocket
-  :ensure t
-  :defer t)
-
-(use-package typst-preview
-  :ensure t
-  :vc (:url "https://github.com/havarddj/typst-preview.el" :rev :newest)
-  :defer t
-  :commands (typst-preview-mode
-             typst-preview-start
-             typst-preview-stop
-             typst-preview-restart
-             typst-preview-send-position)
-  :bind (:map typst-ts-mode-map
-              ("C-c C-v" . typst-preview-mode)        ; Toggle preview
-              ("C-c C-j" . typst-preview-send-position)) ; Jump to preview position
-  :custom
-  (typst-preview-executable "tinymist")
-  (typst-preview-browser "default")  ; Use system default browser
-  (typst-preview-partial-rendering t)
-  (typst-preview-invert-colors "auto")
-  :init
-  (setq typst-preview-autostart nil)  ; Manual start with C-c C-v
-  (setq typst-preview-open-browser-automatically t))
 
 (add-to-list 'load-path "~/.emacs.d/packages/macrursors")
 (require 'macrursors)
@@ -1157,17 +804,6 @@
 (define-key macrursors-mark-map (kbd "r") #'macrursors-mark-all-lines)
 
 
-;; Use built-in helm-do-grep-ag instead of separate helm-ag package
-;; As recommended by Helm maintainer: https://github.com/melpa/melpa/pull/9520
-(use-package helm
-  :ensure t
-  :defer t
-  :bind (("C-c f" . helm-do-grep-ag)
-         ("C-c F" . helm-projectile-do-grep-ag))
-  :config
-  ;; Configure ripgrep as backend for helm-do-grep-ag
-  (setq helm-grep-ag-command "rg --color=always --colors 'match:fg:black' --colors 'match:bg:yellow' --smart-case --no-heading --line-number %s %s %s")
-  (setq helm-grep-ag-pipe-cmd-switches '("--colors 'match:fg:black'" "--colors 'match:bg:yellow'")))
 (setq  ls-lisp-use-insert-directory-program nil)
 (setq ls-lisp-dirs-first t)
 
@@ -1179,13 +815,6 @@
 
 ;(use-package claudemacs
 ;  :vc (:url "https://github.com/cpoile/claudemacs"))
-(use-package eat
-  :ensure t
-  :defer t
-  :config
-  ;; Enable true color support
-  (setq eat-term-name "xterm-256color"))
-
 
 ;; Denote - Simple, file-name based note-taking
 (use-package denote
@@ -1207,32 +836,34 @@
   :config
   (consult-denote-mode 1))
 
-(use-package dired-preview
+
+
+
+(use-package textui
+  :vc (:url "https://github.com/yibie/textui" :rev :newest))
+
+(use-package md-mode
+  :vc (:url "https://github.com/yibie/md-mode" :rev :newest)
+  :mode ("\\.md\\'" . md-mode)
+  :init
+  ;; The snap-packaged mmdc cannot read hidden directories such as ~/.emacs.d,
+  ;; so cache and config live under its visible common directory.
+  (setq md-render-cache-directory "~/snap/mermaid-cli/common/md-render/")
+  :config
+  ;; Raise Mermaid's default size limits so large graphs render.
+  (advice-add 'md-render--media-command :filter-return
+              (lambda (result)
+                (if (string-match-p "mmdc" (car (car result)))
+                    (cons (append (car result)
+                                  (list "--configFile"
+                                        (expand-file-name "~/snap/mermaid-cli/common/mermaid-config.json")))
+                          (cdr result))
+                  result))))
+
+;; agent-shell brings omp into Emacs over ACP. omp is the only ACP
+;; agent installed, so use it directly instead of prompting.
+(use-package agent-shell
   :ensure t
-  :config (setq dired-preview-delay 0.0)
-  (setq dired-preview-max-size (expt 2 20))
-  (setq dired-preview-ignored-extensions-regexp
-        (concat "\\."
-                "\\(gz\\|"
-                "zst\\|"
-                "tar\\|"
-                "xz\\|"
-                "rar\\|"
-                "zip\\|"
-                "iso\\|"
-                "epub"
-                "\\)"))
-
-  ;; Enable `dired-preview-mode' in a given Dired buffer or do it
-  ;; globally:
-  (dired-preview-global-mode 1)
-  )
-
-
-;; Pilish drives omp via its native pi-RPC mode.  Official MELPA pilish
-;; is extended by the local pilish-omp overlay (event-type alias, omp
-;; launch config), so MELPA upgrades apply unchanged.
-(add-to-list 'load-path "~/.emacs.d/packages/pilish-omp/")
-(with-eval-after-load 'pilish
-  (require 'pilish-omp))
-(defalias 'pi 'pilish)
+  :init
+  (setq agent-shell-preferred-agent-config 'omp)
+  :bind ("C-c a" . agent-shell))

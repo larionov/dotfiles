@@ -1,0 +1,53 @@
+# Local build of mangowm-git (AUR). mod5-ralt.patch dropped 2026-12-24 (config never used it;
+# upstream #691 closed). Replaces the stale mangowc-git package; upstream
+# moved from DreamMaoMao/mangowc to mangowm/mango.
+pkgname=mangowm-git
+pkgver=0.19.20.r1.g3ab86be
+pkgrel=1
+pkgdesc="A Wayland compositor with smooth animation"
+url="https://github.com/mangowm/mango"
+arch=("x86_64")
+license=("GPL-3.0")
+depends=(
+  glibc
+  'wayland>=1.23.1'
+  'libinput>=1.27.1'
+  libdrm
+  pixman
+  libxkbcommon
+  pcre2
+  pango
+  cjson
+  libxcb
+  xorg-xwayland
+  'libwlroots-0.20.so'
+  'scenefx'
+)
+makedepends=(
+  git
+  meson
+  ninja
+  'wayland-protocols>=1.41'
+)
+provides=(mangowm mangowc wayland-compositor)
+conflicts=(mangowm mangowm-wlonly-git mangowc mangowc-git mangowc-wlonly-git)
+source=(
+  "$pkgname::git+https://github.com/mangowm/mango.git"
+)
+md5sums=('SKIP')
+options=('!strip' '!lto')
+
+pkgver() {
+  cd "$pkgname"
+  git describe --long --tags --abbrev=7 | sed 's/\([^-]*-g\)/r\1/;s/-/./g'
+}
+
+build() {
+  export CC="gcc"
+  arch-meson $pkgname build
+  ninja -C build
+}
+
+package() {
+  DESTDIR="$pkgdir/" ninja -C build install
+}
