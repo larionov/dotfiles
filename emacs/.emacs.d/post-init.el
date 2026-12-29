@@ -17,6 +17,10 @@
 
 (setq auto-revert-remote-files t)
 
+;; Emacs 30+ shows live errors (Eglot/Flymake) only in trusted folders, because
+;; checking code can run code from the file. List only folders with your own code.
+(setq trusted-content (list "~/Projects/" "~/dotfiles/"))
+
 ;; Project management with built-in project.el
 (use-package project
   :ensure nil  ; builtin
@@ -59,6 +63,20 @@
   "Format the current buffer with Eglot when the buffer is managed."
   (when (and (fboundp 'eglot-managed-p) (eglot-managed-p))
     (eglot-format-buffer)))
+
+;; Format on save. Runs in the background after the save and keeps point in place.
+(use-package apheleia
+  :ensure t
+  :defer t
+  :commands (apheleia-mode)
+  :hook ((go-mode . apheleia-mode)
+         (typescript-mode . my/typescript-format-on-save)))
+
+(defun my/typescript-format-on-save ()
+  "Format with oxfmt in projects configured for it, otherwise with Prettier."
+  (when (locate-dominating-file default-directory ".oxfmtrc.json")
+    (setq-local apheleia-formatter 'oxfmt))
+  (apheleia-mode))
 
 
 
@@ -331,6 +349,12 @@
               ([backtab] . corfu-previous)
               ("RET" . corfu-insert)        ; Insert completion
               ([return] . corfu-insert)
+              ([escape] . corfu-quit)       ; Close the popup, keep typed text
+              ;; Leave the arrows (and C-n/C-p) for moving the cursor
+              ("<up>" . nil)
+              ("<down>" . nil)
+              ([remap next-line] . nil)
+              ([remap previous-line] . nil)
               ("M-d" . corfu-show-documentation)  ; Show documentation
               ("M-l" . corfu-show-location))      ; Show location
 
@@ -438,8 +462,21 @@
 ;; closing windows.
 (winner-mode 1)
 
-;; Easy window navigation with Cmd+Arrow keys
-(windmove-default-keybindings 'super)
+;; Easy window navigation with Cmd+Arrow keys (macOS) or Ctrl+Alt+Arrow keys (Linux)
+;; On Linux the window manager owns Super+arrows, and Shift+arrows selects text.
+(windmove-default-keybindings (if (eq system-type 'darwin) 'super '(control meta)))
+
+;; C-x <left>/<right> skip Dired buffers (killing a buffer can still return to one)
+(setq switch-to-prev-buffer-skip
+      (lambda (_window buffer bury-or-kill)
+        (and (not bury-or-kill)
+             (with-current-buffer buffer (derived-mode-p 'dired-mode)))))
+
+;; Move the current line, or the selected lines, up and down with Alt+Up/Down
+(use-package move-text
+  :ensure t
+  :bind (("M-<up>" . move-text-up)
+         ("M-<down>" . move-text-down)))
 
 ;; Replace selected text with typed text
 (delete-selection-mode 1)
@@ -458,10 +495,6 @@
 
 (global-set-key (kbd "C-c d") 'dired-jump)  ; Jump to dired (d for dired, left hand friendly)
 (global-set-key (kbd "C-x C-d") 'ibuffer)
-(global-set-key (kbd "C-c SPC") #'macrursors-select)
-(global-set-key (kbd "C->") #'macrursors-mark-next-instance-of)
-(global-set-key (kbd "C-<") #'macrursors-mark-previous-instance-of)
-(global-set-key (kbd "C-;") 'macrursors-mark-map)
 
 (global-set-key (kbd "C-a")
 		(defun back-to-indentation-or-beginning () (interactive)
@@ -566,8 +599,6 @@
   :config
   ;; Set gofmt as the format command
   (setq gofmt-command "gofmt")
-  ;; Format buffer before saving when Eglot is active.
-  (add-hook 'before-save-hook #'my/eglot-format-buffer nil t)
 
   ;; Add Go navigation to cheat-sheet
   (with-eval-after-load 'help
@@ -696,7 +727,8 @@
 (with-eval-after-load 'tramp
   (add-to-list 'tramp-remote-path 'tramp-own-remote-path)
   (add-to-list 'tramp-remote-path "/opt/homebrew/bin")
-  (setq explicit-shell-file-name "/bin/bash"
+  ;; Plain "bash" is looked up on PATH, locally and on remote hosts (NixOS has no /bin/bash).
+  (setq explicit-shell-file-name "bash"
         enable-connection-local-variables t)
   ;; Run async remote processes (consult-ripgrep, compile, eglot) on the
   ;; Mac mini instead of silently falling back to the local machine.
@@ -742,9 +774,7 @@
              ("C-c ! n" . flymake-goto-next-error)
              ("C-c ! p" . flymake-goto-prev-error)
              ("C-c ! l" . flymake-show-buffer-diagnostics)
-             ("C-c ! e" . flymake-show-diagnostic))
-  :config
-  (add-hook 'before-save-hook #'my/eglot-format-buffer nil t))
+             ("C-c ! e" . flymake-show-diagnostic)))
 
 (use-package js-mode
   :ensure nil  ; built-in
@@ -776,32 +806,19 @@
   :hook ((web-mode . eglot-ensure)))
 
 
-(add-to-list 'load-path "~/.emacs.d/packages/macrursors")
-(require 'macrursors)
-(define-prefix-command 'macrursors-mark-map)
-(require 'macrursors-select)
-  (dolist (mode '(corfu-mode goggles-mode beacon-mode))
-    (add-hook 'macrursors-pre-finish-hook mode)
-    (add-hook 'macrursors-post-finish-hook mode))
-
-;; Make macrursors scroll to show newly marked selections
-(defun macrursors-recenter-after-mark (&rest _)
-  "Recenter window after marking to show the selection."
-  (recenter))
-
-(advice-add 'macrursors-mark-next-instance-of :after #'macrursors-recenter-after-mark)
-(advice-add 'macrursors-mark-previous-instance-of :after #'macrursors-recenter-after-mark)
-
-
-(define-key macrursors-mark-map (kbd "C-;") #'macrursors-mark-all-lines-or-instances)
-(define-key macrursors-mark-map (kbd ";") #'macrursors-mark-all-lines-or-instances)
-(define-key macrursors-mark-map (kbd "l") #'macrursors-mark-all-lists)
-(define-key macrursors-mark-map (kbd "s") #'macrursors-mark-all-symbols)
-(define-key macrursors-mark-map (kbd "e") #'macrursors-mark-all-sexps)
-(define-key macrursors-mark-map (kbd "f") #'macrursors-mark-all-defuns)
-(define-key macrursors-mark-map (kbd "n") #'macrursors-mark-all-numbers)
-(define-key macrursors-mark-map (kbd ".") #'macrursors-mark-all-sentences)
-(define-key macrursors-mark-map (kbd "r") #'macrursors-mark-all-lines)
+;; Multiple cursors: select text, add cursors, edit everywhere at once.
+;; Enter or C-g finishes. C-; r puts a cursor on every selected line.
+(use-package multiple-cursors
+  :ensure t
+  :custom
+  (mc/always-run-for-all t)  ; Never stop to ask about custom commands (C-a, M-DEL)
+  :bind (("C->" . mc/mark-next-like-this-symbol)
+         ("C-<" . mc/mark-previous-like-this-symbol)
+         :prefix-map my/mc-map
+         :prefix "C-;"
+         ("C-;" . mc/mark-all-like-this-dwim)
+         (";" . mc/mark-all-like-this-dwim)
+         ("r" . mc/edit-lines)))
 
 
 (setq  ls-lisp-use-insert-directory-program nil)
@@ -846,14 +863,17 @@
   :vc (:url "https://github.com/yibie/md-mode" :rev :newest)
   :mode ("\\.md\\'" . md-mode)
   :init
-  ;; The snap-packaged mmdc cannot read hidden directories such as ~/.emacs.d,
-  ;; so cache and config live under its visible common directory.
-  (setq md-render-cache-directory "~/snap/mermaid-cli/common/md-render/")
+  ;; Only where Mermaid comes from the snap: that mmdc cannot read hidden
+  ;; directories such as ~/.emacs.d, so cache and config live under its visible
+  ;; common directory. Elsewhere md-mode uses its defaults.
+  (when (file-directory-p "~/snap/mermaid-cli/common/")
+    (setq md-render-cache-directory "~/snap/mermaid-cli/common/md-render/"))
   :config
   ;; Raise Mermaid's default size limits so large graphs render.
   (advice-add 'md-render--media-command :filter-return
               (lambda (result)
-                (if (string-match-p "mmdc" (car (car result)))
+                (if (and (string-match-p "mmdc" (car (car result)))
+                         (file-exists-p "~/snap/mermaid-cli/common/mermaid-config.json"))
                     (cons (append (car result)
                                   (list "--configFile"
                                         (expand-file-name "~/snap/mermaid-cli/common/mermaid-config.json")))
